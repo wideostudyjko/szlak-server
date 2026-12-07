@@ -58,7 +58,7 @@ async function connect() {
   if (!USER) { lastInfo = 'Brak zmiennej TIKTOK_USER'; return setTimeout(connect, 30000); }
   conn = new TikTokLiveConnection(USER, {
     signApiKey: process.env.EULER_API_KEY || undefined,
-    enableExtendedGiftInfo: true,
+    enableExtendedGiftInfo: false,
     processInitialData: false
   });
 
