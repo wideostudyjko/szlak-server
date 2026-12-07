@@ -44,8 +44,8 @@ setInterval(() => { for (const ws of clients) if (ws.readyState === 1) ws.ping()
 // --- TikTok LIVE ---
 const nickOf = d => (d.user?.nickname || d.user?.uniqueId || 'widz').slice(0, 20);
 const seenJoin = new Map(); // ten sam widz nie "wchodzi" częściej niż co 2 min
-let likeBuf = 0, likeNick = '';
-setInterval(() => { if (likeBuf > 0) { send({ type: 'like', nick: likeNick, count: likeBuf }); likeBuf = 0; } }, 700);
+let likeBuf = 0, likeNick = '', likeTotal = 0; // likeTotal = łączna liczba tapów na live (jak w TikToku)
+setInterval(() => { if (likeBuf > 0) { send({ type: 'like', nick: likeNick, count: likeBuf, total: likeTotal }); likeBuf = 0; } }, 700);
 
 function setLive(v, info) {
   isLive = v; lastInfo = info;
@@ -70,7 +70,13 @@ async function connect() {
   });
   conn.on(WebcastEvent.ROOM_USER, d => { if (d.viewerCount != null) send({ type: 'viewers', count: Number(d.viewerCount) }); });
   conn.on(WebcastEvent.CHAT, d => send({ type: 'chat', nick: nickOf(d), text: String(d.comment || '').slice(0, 60) }));
-  conn.on(WebcastEvent.LIKE, d => { likeBuf += d.likeCount || 1; likeNick = nickOf(d); });
+  conn.on(WebcastEvent.LIKE, d => {
+    // TikTok nie wysyła każdego tapu osobno — liczymy z łącznego licznika, żeby nic nie zginęło
+    const total = Number(d.totalLikeCount || 0), single = Number(d.likeCount || 1);
+    let delta = single;
+    if (total > 0) { delta = likeTotal > 0 && total > likeTotal ? total - likeTotal : (likeTotal > 0 ? 0 : single); likeTotal = Math.max(likeTotal, total); }
+    if (delta > 0) { likeBuf += delta; likeNick = nickOf(d); }
+  });
   conn.on(WebcastEvent.GIFT, d => {
     const type = d.giftDetails?.giftType;
     if (type === 1 && !d.repeatEnd) return; // seria w trakcie — liczymy dopiero na końcu
@@ -86,6 +92,7 @@ async function connect() {
   conn.on(ControlEvent.DISCONNECTED, () => { setLive(false, 'Rozłączono z live'); retry(); });
 
   try {
+    likeTotal = 0;
     await conn.connect();
     setLive(true, 'Połączono z live @' + USER);
   } catch (e) {
