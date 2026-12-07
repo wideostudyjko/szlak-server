@@ -58,7 +58,7 @@ async function connect() {
   if (!USER) { lastInfo = 'Brak zmiennej TIKTOK_USER'; return setTimeout(connect, 30000); }
   conn = new TikTokLiveConnection(USER, {
     signApiKey: process.env.EULER_API_KEY || undefined,
-    enableExtendedGiftInfo: false,
+    enableExtendedGiftInfo: false, // true wymaga płatnego planu Euler — nazwy prezentów i tak przychodzą w giftDetails
     processInitialData: false
   });
 
@@ -68,13 +68,17 @@ async function connect() {
     seenJoin.set(id, now);
     send({ type: 'join', nick: nickOf(d) });
   });
+  conn.on(WebcastEvent.ROOM_USER, d => { if (d.viewerCount != null) send({ type: 'viewers', count: Number(d.viewerCount) }); });
   conn.on(WebcastEvent.CHAT, d => send({ type: 'chat', nick: nickOf(d), text: String(d.comment || '').slice(0, 60) }));
   conn.on(WebcastEvent.LIKE, d => { likeBuf += d.likeCount || 1; likeNick = nickOf(d); });
   conn.on(WebcastEvent.GIFT, d => {
     const type = d.giftDetails?.giftType;
     if (type === 1 && !d.repeatEnd) return; // seria w trakcie — liczymy dopiero na końcu
-    const gift = d.giftDetails?.giftName || d.extendedGiftInfo?.name || 'Prezent';
-    send({ type: 'gift', nick: nickOf(d), gift, count: d.repeatCount || 1 });
+    const gift = d.giftDetails?.giftName || d.giftName || '';
+    const giftId = Number(d.giftId || d.giftDetails?.id || 0);
+    const diamonds = Number(d.giftDetails?.diamondCount || d.diamondCount || 0);
+    console.log('Prezent:', nickOf(d), JSON.stringify(gift), 'id', giftId, 'monety', diamonds, 'x', d.repeatCount);
+    send({ type: 'gift', nick: nickOf(d), gift, giftId, diamonds, count: d.repeatCount || 1 });
   });
   conn.on(WebcastEvent.FOLLOW, d => send({ type: 'follow', nick: nickOf(d) }));
   conn.on(WebcastEvent.SHARE, d => send({ type: 'share', nick: nickOf(d) }));
