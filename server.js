@@ -9,6 +9,7 @@ import { TikTokLiveConnection, WebcastEvent, ControlEvent } from 'tiktok-live-co
 const USER = (process.env.TIKTOK_USER || '').replace(/^@/, '').trim();
 const PORT = process.env.PORT || 10000;
 let isLive = false;
+let viewers = -1, viewersAt = 0;
 let chatCount = 0, lastChat = '-', lastLikeInfo = '-';
 // liczby z TikToka bywają tekstem albo obiektem {low, high} — zamieniamy na zwykłą liczbę
 const toNum = v => { if (v == null) return 0; if (typeof v === 'object' && 'low' in v) return (v.low >>> 0) + (v.high || 0) * 4294967296; const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -47,13 +48,14 @@ const server = http.createServer((req, res) => {
     return res.end('Wysłano testowe zdarzenia do ' + clients.size + ' otwartych gier.');
   }
   res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
-  res.end(`Serwer gry działa.\nKonto: @${USER || '(brak TIKTOK_USER!)'}\nLive: ${isLive ? 'POŁĄCZONY' : 'nie'}\nStatus: ${lastInfo}\nOtwarte gry: ${clients.size}\nKomentarze: ${chatCount}, ostatni: ${lastChat}\nTapy: ${lastLikeInfo}`);
+  res.end(`Serwer gry działa.\nKonto: @${USER || '(brak TIKTOK_USER!)'}\nLive: ${isLive ? 'POŁĄCZONY' : 'nie'}\nStatus: ${lastInfo}\nOtwarte gry: ${clients.size}\nKomentarze: ${chatCount}, ostatni: ${lastChat}\nTapy: ${lastLikeInfo}\nOglądający: ${viewers >= 0 ? viewers : 'brak danych'}`);
 });
 const wss = new WebSocketServer({ server });
 const clients = new Set();
 wss.on('connection', ws => {
   clients.add(ws);
   ws.send(JSON.stringify({ type: 'status', live: isLive }));
+  if (viewers >= 0) ws.send(JSON.stringify({ type: 'viewers', count: viewers }));
   ws.on('close', () => clients.delete(ws));
   ws.on('error', () => clients.delete(ws));
 });
@@ -76,6 +78,20 @@ function setLive(v, info) {
   send({ type: 'status', live: v });
 }
 
+function setViewers(c) { viewers = c; viewersAt = Date.now(); send({ type: 'viewers', count: c }); }
+// zapas: gdy TikTok długo nie przysyła liczby widzów, pytamy o informacje o pokoju
+function findCount(o, depth = 0) {
+  if (!o || typeof o !== 'object' || depth > 5) return -1;
+  for (const [k, v] of Object.entries(o)) {
+    if (/^(user_count|userCount|viewer_count|viewerCount)$/.test(k) && Number.isFinite(Number(v))) return Number(v);
+    if (v && typeof v === 'object') { const r = findCount(v, depth + 1); if (r >= 0) return r; }
+  }
+  return -1;
+}
+setInterval(async () => {
+  if (!isLive || !conn || Date.now() - viewersAt < 45000) return;
+  try { const info = await conn.fetchRoomInfo(); const c = findCount(info); if (c >= 0) setViewers(c); } catch (e) { console.log('Brak liczby widzów:', String(e?.message || e).slice(0, 100)); }
+}, 30000);
 let conn = null;
 async function connect() {
   if (!USER) { lastInfo = 'Brak zmiennej TIKTOK_USER'; return setTimeout(connect, 30000); }
@@ -91,7 +107,10 @@ async function connect() {
     seenJoin.set(id, now);
     send({ type: 'join', nick: nickOf(d) });
   });
-  conn.on(WebcastEvent.ROOM_USER, d => { if (d.viewerCount != null) send({ type: 'viewers', count: toNum(d.viewerCount) }); });
+  conn.on(WebcastEvent.ROOM_USER, d => {
+    const c = toNum(d.viewerCount) || toNum(d.totalUser);
+    if (c > 0 || d.viewerCount != null) setViewers(c);
+  });
   conn.on(WebcastEvent.CHAT, d => {
     const text = chatText(d).slice(0, 80);
     chatCount++;
